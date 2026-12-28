@@ -1,9 +1,12 @@
-streamlit
-torch --index-url https://download.pytorch.org/whl/cpu
-torchvision --index-url https://download.pytorch.org/whl/cpu
+# The CPU build of PyTorch: about 200 MB instead of several GB.
+# With an NVIDIA GPU, delete the next line.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
 segmentation-models-pytorch
 opencv-python-headless
 numpy
+pandas
 Pillow
-scipy
-mlflow
+matplotlib
+streamlit

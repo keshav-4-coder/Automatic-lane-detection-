@@ -38,10 +38,3 @@ def generate_all_masks(test_json_path, gt_mask_dir):
 
     print(f"Generated {len(entries)} ground-truth masks")
     return entries
-
-
-if __name__ == "__main__":
-    
-    test_json_path = '/content/data/TUSimple/test_label.json'
-    gt_mask_dir = '/content/data/TUSimple/test_set/gt_masks'
-    generate_all_masks(test_json_path, gt_mask_dir)

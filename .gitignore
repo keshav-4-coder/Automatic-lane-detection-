@@ -16,3 +16,6 @@ ENV/
 .DS_Store
 
 mlruns/
+.pytest_cache/
+outputs/lanes_*.png
+outputs/gt_masks/

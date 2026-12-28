@@ -1,85 +1,85 @@
 # Autonomous Lane Detection
 
-Semantic segmentation-based lane detection using U-Net with a MobileNetV2 encoder, trained on the TuSimple dataset, with polynomial curve fitting for lane geometry and vehicle offset estimation.
+Finds the lane lines in road photos and dashcam video, and shows where the car sits in its lane.
 
-**🔗 Live Demo = https://autonomous-lane-detection-5krviztudrkbodbwelpj9i.streamlit.app/
+**[Try the live demo](https://keshav-4-coder.github.io/Automatic-lane-detection-/)**: the trained network runs in your browser, on your own photo. Nothing is uploaded.
 
-## Demo
+![Lane lines drawn on four highway photos](outputs/lanes.jpg)
 
-![Demo](outputs/demo.gif)
+## What it does
 
-U-Net decoder with a MobileNetV2 encoder pretrained on ImageNet, fine-tuned on TuSimple for binary lane segmentation (6.6M parameters).
+- Marks lane lines in a photo or video, at the original resolution
+- Measures how far the car is from the middle of its lane
+- Dashboard with a photo page, a video page and the training history
+- Falls back to classic OpenCV line detection if the trained model cannot load
+- Exports the marked video, and the position over time as CSV
+
+## How it works
+
+1. **Segment.** A U-Net with a MobileNetV2 encoder (6.6 million parameters) marks each pixel as lane paint or not.
+2. **Trace.** Each line is followed upwards, row by row. Lines that meet near the horizon stay separate.
+3. **Fit.** A second-degree curve is fitted to each line.
+4. **Measure.** The two lines nearest the camera give the car's position.
+
+## Run it
+
+You need Python 3.10 or newer. Video playback in the dashboard also needs `ffmpeg`.
+
+```bash
+git clone https://github.com/keshav-4-coder/Automatic-lane-detection-.git
+cd Automatic-lane-detection-
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run src/app.py
+```
+
+From the command line:
+
+```bash
+python src/inference/predict.py road.jpg                 # one photo, or none for the samples
+python src/inference/video_infer.py drive.mp4 out.mp4    # a video, plus out.csv
+python -m pytest                                         # tests (pip install pytest)
+```
+
+The live demo is the `docs/` folder. To try it locally: `python -m http.server -d docs`, then open http://localhost:8000
 
 ## Results
 
-| Stage | Val IoU | Notes |
+| Stage | IoU | Notes |
 |---|---|---|
-| Baseline (no augmentation, 20 epochs) | 0.665 | lr=0.001 |
-| Continued with augmentation (+15 epochs) | 0.757 | lr=0.0003, resumed from baseline checkpoint |
-| **Test set (TuSimple test split)** | **0.519** | Ground-truth masks reconstructed from JSON lane coordinates (10px line width); not directly comparable to validation IoU due to differing mask rendering style |
+| Baseline, 20 epochs | 0.665 (validation) | No augmentation, learning rate 0.001 |
+| Continued, 15 more epochs | 0.757 (validation) | Flips and brightness changes, learning rate 0.0003 |
+| TuSimple test split | 0.519 (test) | True masks redrawn from lane coordinates as 10 px lines |
 
-Data augmentation (random horizontal flip, brightness/contrast jitter) improved validation IoU by ~9 points and reduced overfitting, as shown by validation loss stabilizing instead of climbing in later epochs.
+The test score cannot be compared directly with the validation scores, because the masks were drawn differently. These scores measure the network's mask. The tracing step has no score of its own; it was checked by eye on the sample photos and by tests on drawn roads.
 
-## Experiment Tracking
+The browser demo uses a smaller copy of the network (6.8 MB instead of 26 MB). On the five sample photos its masks match the original with an IoU of 0.98 or higher. `scripts/export_web_model.py` makes the copy and prints this check.
 
-Training was tracked with MLflow across two runs.
+Training was tracked with MLflow: `mlflow ui --backend-store-uri sqlite:///mlflow.db`
 
-**Baseline run** (no augmentation):
-![MLflow baseline run](outputs/screenshots/mlflow_run1_baseline.png)
+## Files
 
-## Experiment Tracking
-
-Training was tracked with MLflow across two runs.
-
-**Baseline run** (no augmentation):
-![MLflow baseline run](outputs/screenshots/mlflow_run1_baseline.png)
-
-**Continued run** (with augmentation):
-![MLflow augmented run](outputs/screenshots/mlflow_run2_augmented.png)
-
-## Pipeline
-
-1. Image -> trained U-Net -> binary segmentation mask
-2. Mask -> connected components -> separate lane blobs
-3. Polynomial curve fitting per lane (constrained to detected pixel range to avoid extrapolation artifacts)
-4. Vehicle lane-offset estimation
-
-## Setup
-
-```bash
-git clone https://github.com/jibachyadav/autonomous-lane-detection.git
-cd autonomous-lane-detection
-conda create -n lanedetect python=3.10 -y
-conda activate lanedetect
-pip install -r requirements.txt
+```
+src/app.py          dashboard (Streamlit)
+src/inference/      model loading, line tracing, photo and video tools
+src/training/       loss, metric and training loop
+src/evaluation/     test-set scoring
+docs/               live demo: a static page using ONNX Runtime Web
+models/             trained network
+tests/              tests, run on GitHub for every push
 ```
 
-## Usage
+## Limits
 
-```bash
-python src/inference/predict.py       # run on sample images
-python src/inference/video_infer.py   # run on video
-streamlit run src/app.py              # run the interactive dashboard locally
-```
+- Trained on US highways in good light. Expect mistakes at night, in rain, on unpainted roads and in city traffic.
+- Position is a percentage of the image width, not metres. Metres would need camera calibration.
+- `src/training/train.py` needs a dataset loader (`src/data/dataset.py`) that is not in this repository, so the training code is here for reading only.
+- A study project, not a driving aid.
 
-To view experiment tracking locally:
-```bash
-mlflow ui --backend-store-uri sqlite:///mlflow.db
+## Credit
 
-Project Structure
-autonomous-lane-detection/
-├── src/
-│   ├── data/            # dataset loading + augmentation
-│   ├── models/          # model architecture
-│   ├── training/        # loss, metrics, training loop
-│   ├── inference/       # image + video inference, post-processing
-│   ├── evaluation/      # ground-truth generation, test-set scoring
-│   └── app.py           # Streamlit dashboard
-├── models/              # trained checkpoint (best_model_v2_safe.pth)
-├── outputs/             # demo results, screenshots
-├── mlflow.db            # experiment tracking database
-└── requirements.txt
+The network, its training and evaluation, and the first version of the inference scripts are by [Jibachh Yadav](https://github.com/jibachyadav), from [autonomous-lane-detection](https://github.com/jibachyadav/autonomous-lane-detection).
 
-## Notes
+[Keshav Thapa](https://github.com/keshav-4-coder) added the dashboard, video export, OpenCV fallback, safe model loading, row-by-row tracing, tests and the browser demo.
 
-The video demo above uses out-of-domain footage (not TuSimple) to demonstrate generalization — the reported validation IoU (0.757) is measured on the TuSimple validation split specifically, not on this demo clip. Test-set IoU (0.519) uses ground-truth masks reconstructed from raw lane coordinates rather than TuSimple's pre-rendered masks, which affects direct comparability with the validation number due to differences in mask line thickness/rendering.
+Training data: [TuSimple](https://github.com/TuSimple/tusimple-benchmark). Browser font: Overpass, under the SIL Open Font License.

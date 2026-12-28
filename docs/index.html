@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lane detection</title>
+<meta name="description" content="A U-Net finds the lane lines in a road photo and shows where the car sits in its lane. It runs in your browser.">
+<meta property="og:title" content="Lane detection">
+<meta property="og:description" content="Give it a road photo. It marks the lanes and shows where the car sits.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23ffc800'/><path d='M12 4 5 28M20 4l7 24' stroke='%23191c1e' stroke-width='4'/></svg>">
+<style>
+@font-face{font-family:Overpass;font-weight:500;font-display:swap;src:url(fonts/overpass-latin-500-normal.woff2)}
+@font-face{font-family:Overpass;font-weight:800;font-display:swap;src:url(fonts/overpass-latin-800-normal.woff2)}
+:root{color-scheme:light;--paint:#ffc800;--ink:#191c1e;--road:#2e3438;--road2:#3d454a;--line:#f6f4ec}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paint);color:var(--ink);font:500 17px/1.5 Overpass,"Highway Gothic",system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h1,h2{font-weight:800;line-height:1.05;text-wrap:balance}
+a{color:inherit;text-underline-offset:3px}
+.in{max-width:1240px;margin:auto;padding-inline:clamp(16px,4vw,48px)}
+header{padding-block:clamp(20px,3vw,36px) 20px}
+header .in{display:grid;gap:10px 40px;align-items:end}
+h1{font-size:clamp(38px,6vw,60px)}
+header p{max-width:52ch}
+.work{display:grid;gap:0;background:var(--road);color:var(--line);border-radius:14px;overflow:hidden}
+#view{display:block;width:100%;height:auto;background:#14181a}
+.stage{position:relative}
+#wait{position:absolute;inset:auto 0 0;padding:14px 18px;background:#14181ae6}
+#wait i{display:block;height:6px;margin-top:8px;background:#ffffff2e;border-radius:3px;overflow:hidden}
+#wait b{display:block;height:100%;width:0;background:var(--paint)}
+.side{padding:clamp(18px,2.4vw,30px);display:grid;gap:18px;align-content:start}
+.side h2{font-size:clamp(26px,3vw,36px)}
+#gauge{display:block;width:100%;height:auto;border-radius:8px}
+#car{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:6px 16px;border-top:2px dashed #ffffff59;padding-top:14px}
+dd{margin:0;font-weight:800;font-variant-numeric:tabular-nums}
+.keys{display:flex;flex-wrap:wrap;gap:8px}
+button,.file{font:inherit;font-weight:800;min-height:46px;padding:4px 18px 0;border-radius:8px;border:2px solid currentColor;background:none;color:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+[aria-pressed=true]{background:var(--line);color:var(--ink);border-color:var(--line)}
+.file{background:var(--ink);color:var(--paint);border-color:var(--ink);position:relative}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+:focus-visible,.file:focus-within{outline:4px solid #1b6cff;outline-offset:2px}
+.pick{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;padding-block:18px clamp(32px,5vw,60px)}
+.pick button{padding:0;overflow:hidden;width:118px;height:70px;border:4px solid transparent}
+.pick button img{width:100%;height:100%;object-fit:cover;display:block}
+.pick button[aria-pressed=true]{border-color:var(--ink)}
+.file{min-height:70px}
+.how{background:var(--road);color:var(--line);padding-block:clamp(36px,5vw,68px)}
+.how h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:26px}
+.steps{display:grid;gap:26px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.steps canvas{width:100%;height:auto;display:block;background:#14181a;border-radius:8px;margin-bottom:12px}
+.steps p{max-width:36ch}
+footer{padding-block:clamp(32px,4vw,56px)}
+footer .in{display:grid;gap:18px 48px}
+footer h2{font-size:26px;margin-bottom:8px}
+@media(min-width:880px){header .in{grid-template-columns:auto 1fr}.work{grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr)}footer .in{grid-template-columns:1fr 1fr}}
+@media(max-width:620px){.steps{gap:14px}.steps p{font-size:15px;line-height:1.35}.pick button{width:calc(33.3% - 7px)}.file{flex:1 1 100%;min-height:52px}}
+@media(prefers-reduced-motion:reduce){#car{transition:none}}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <h1>Lane detection</h1>
+  <p>Give it a photo from inside a car. A neural network marks the lane lines and shows where the car sits between them. It runs in your browser, and the photo stays on your device.</p>
+</div></header>
+<main class="in">
+  <div class="work">
+    <div class="stage">
+      <canvas id="view" width="1280" height="720" role="img" aria-label="Road photo with the lane lines marked"></canvas>
+      <div id="wait" role="status"><span id="waittext">Loading the model (7 MB, first visit only)</span><i><b id="bar"></b></i></div>
+    </div>
+    <section class="side" aria-live="polite">
+      <svg id="gauge" viewBox="0 0 600 260" role="img" aria-label="Position of the car in its lane">
+        <rect width="600" height="260" fill="#3d454a"/>
+        <path d="M232 0H368L560 260H40Z" fill="#4a5359"/>
+        <path d="M232 0 40 260M368 0 560 260" stroke="#ffc800" stroke-width="13"/>
+        <path d="M300 0V260" stroke="#f6f4ec" stroke-width="3" stroke-dasharray="12 14" opacity=".6"/>
+        <g id="car" hidden>
+          <ellipse cx="0" cy="58" rx="86" ry="12" fill="#23282b"/>
+          <path d="M-70 38h26v22h-26zM44 38h26v22H44z" fill="#14181a"/>
+          <path d="M-52-6-36-52Q-34-58-27-58H27Q34-58 36-52L52-6Z" fill="#9fb4bf"/>
+          <path d="M0-58H27Q34-58 36-52L52-6H0Z" fill="#7f97a4"/>
+          <rect x="-78" y="-8" width="156" height="54" rx="11" fill="#fbfaf5"/>
+          <path d="M0-8h67q11 0 11 11v32q0 11-11 11H0z" fill="#dcdcd4"/>
+          <rect x="-70" y="8" width="28" height="14" rx="3" fill="#d2352b"/><rect x="42" y="8" width="28" height="14" rx="3" fill="#b52a21"/>
+          <rect x="-24" y="16" width="48" height="16" rx="2" fill="#2e3438"/>
+        </g>
+      </svg>
+      <div><h2 id="where">Reading the road</h2><p id="detail">The first result takes a few seconds.</p></div>
+      <div class="keys" id="views" role="group" aria-label="What to show">
+        <button data-v="lanes" aria-pressed="true">Lanes</button><button data-v="mask" aria-pressed="false">Mask</button><button data-v="photo" aria-pressed="false">Photo</button>
+      </div>
+      <dl><dt>Lane lines found</dt><dd id="count">-</dd><dt>Time on this device</dt><dd id="ms">-</dd></dl>
+    </section>
+  </div>
+  <div class="pick" id="pick" role="group" aria-label="Choose a photo"></div>
+</main>
+<section class="how"><div class="in">
+  <h2>What happens to the photo</h2>
+  <div class="steps">
+    <div><canvas id="s1" width="256" height="256"></canvas><p>The photo is resized to 256 by 512, the size the network was trained on.</p></div>
+    <div><canvas id="s2" width="256" height="256"></canvas><p>A U-Net with a MobileNetV2 encoder decides, pixel by pixel, what is lane paint.</p></div>
+    <div><canvas id="s3" width="256" height="256"></canvas><p>Each line is followed from the bottom up, and a curve is fitted to it. The two nearest the car, in yellow, give its position.</p></div>
+  </div>
+</div></section>
+<footer><div class="in">
+  <div><h2>Where it goes wrong</h2><p>It learned from TuSimple, a set of US highway photos taken in good light. Expect mistakes at night, in rain, on unpainted roads and on busy city streets. It is a study project, not a driving aid.</p></div>
+  <div><h2>Code and credit</h2><p>The <a href="https://github.com/keshav-4-coder/Automatic-lane-detection-">repository</a> also has a dashboard that handles video. The network was trained by Jibachh Yadav in <a href="https://github.com/jibachyadav/autonomous-lane-detection">autonomous-lane-detection</a>. The dashboard and this page are by <a href="https://github.com/keshav-4-coder">Keshav Thapa</a>.</p></div>
+</div></footer>
+<script type="module">
+import { readLanes } from "./lane.js";
+const W = 256, H = 512, CENTRED = 3, EDGE = 20;
+const $ = (id) => document.getElementById(id);
+const view = $("view"), ctx = view.getContext("2d", { willReadFrequently: true });
+const small = Object.assign(document.createElement("canvas"), { width: W, height: H });
+const smallCtx = small.getContext("2d");
+const maskCanvas = Object.assign(document.createElement("canvas"), { width: W, height: H });
+let photo = null, result = null, show = "lanes", id = 0, loaded = false;
+
+const worker = new Worker("worker.js", { type: "module" });
+worker.onmessage = ({ data }) => {
+  if (data.type === "progress") $("bar").style.width = data.share * 100 + "%";
+  if (data.type === "ready") { loaded = true; $("waittext").textContent = "Finding the lanes"; }
+  if (data.type === "failed") return fail(data.message);
+  if (data.type !== "mask" || data.id !== id) return;
+  result = { mask: data.mask, ...readLanes(data.mask, W, H) };
+  $("wait").hidden = true;
+  $("ms").textContent = (data.ms / 1000).toFixed(1) + " s";
+  paintMask();
+  report();
+  draw();
+  steps();
+};
+worker.onerror = () => fail("This browser could not start the model.");
+
+function fail(message) {
+  $("wait").hidden = false;
+  $("bar").parentElement.hidden = true;
+  $("waittext").textContent = `${message} Check your connection, then reload the page.`;
+  $("where").textContent = "The model is not running";
+  $("detail").textContent = "You can still look at the photos.";
+}
+
+async function use(source, button) {
+  for (const b of $("pick").querySelectorAll("button")) b.setAttribute("aria-pressed", b === button);
+  const mine = ++id;
+  try {
+    const blob = source instanceof Blob ? source : await (await fetch(source)).blob();
+    const bitmap = await createImageBitmap(blob);
+    if (mine !== id) return;
+    photo = bitmap;
+  } catch {
+    $("where").textContent = "That file is not a photo";
+    $("detail").textContent = "Choose a JPG or PNG.";
+    return;
+  }
+  result = null;
+  const scale = Math.min(1, 1600 / Math.max(photo.width, photo.height));
+  view.width = Math.round(photo.width * scale);
+  view.height = Math.round(photo.height * scale);
+  smallCtx.imageSmoothingQuality = "high";
+  smallCtx.drawImage(photo, 0, 0, W, H);
+  draw();
+  if (loaded) { $("wait").hidden = false; $("bar").style.width = "100%"; }
+  const { width, height } = view, { data } = ctx.getImageData(0, 0, width, height);
+  worker.postMessage({ id, pixels: data, width, height }, [data.buffer]);
+}
+
+function paintMask() {
+  const image = new ImageData(W, H);
+  for (let i = 0; i < result.mask.length; i++) {
+    const v = result.mask[i] ? 246 : 20;
+    image.data.set([v, v, v, 255], i * 4);
+  }
+  maskCanvas.getContext("2d").putImageData(image, 0, 0);
+}
+
+function lines(c, w, h) {
+  c.lineCap = "round";
+  for (const curve of result.curves) {
+    const near = curve === result.left || curve === result.right;
+    const path = new Path2D();
+    for (let y = curve.y0; y <= curve.y1; y += 2) {
+      const x = curve.x(y);
+      if (x >= 0 && x < W) path.lineTo(((x + 0.5) / W) * w, ((y + 0.5) / H) * h);
+    }
+    c.lineWidth = w * (near ? 0.016 : 0.012); c.strokeStyle = "#191c1e"; c.stroke(path);
+    c.lineWidth = w * (near ? 0.01 : 0.006); c.strokeStyle = near ? "#ffc800" : "#f6f4ec"; c.stroke(path);
+  }
+}
+
+function draw() {
+  if (!photo) return;
+  const { width: w, height: h } = view;
+  if (show === "mask" && result) { ctx.imageSmoothingEnabled = true; ctx.drawImage(maskCanvas, 0, 0, w, h); return; }
+  ctx.drawImage(photo, 0, 0, w, h);
+  if (show === "lanes" && result) lines(ctx, w, h);
+}
+
+function steps() {
+  const put = (name, source, extra) => {
+    const c = $(name), x = c.getContext("2d");
+    x.drawImage(source, 0, H * 0.3, W, H * 0.7, 0, 0, c.width, c.height);
+    extra?.(x, c);
+  };
+  put("s1", small);
+  put("s2", maskCanvas);
+  put("s3", small, (x, c) => { x.save(); x.scale(1, c.height / (H * 0.7)); x.translate(0, -H * 0.3); lines(x, W, H); x.restore(); });
+}
+
+function report() {
+  const { offset, curves } = result, car = $("car");
+  $("count").textContent = curves.length;
+  car.toggleAttribute("hidden", offset === null);
+  if (offset === null) {
+    $("where").textContent = "Position unknown";
+    $("detail").textContent = curves.length ? "It needs a lane line on both sides of the car." : "No lane lines were found in this photo.";
+    return;
+  }
+  const amount = Math.abs(offset).toFixed(1) + "% of the photo's width", side = offset > 0 ? "right" : "left";
+  $("where").textContent = Math.abs(offset) <= CENTRED ? "Centred in its lane" : offset > 0 ? "Right of centre" : "Left of centre";
+  $("detail").textContent = `The camera is ${amount} ${side} of the lane's middle.`;
+  car.style.transform = `translate(${300 + (Math.max(-EDGE, Math.min(EDGE, offset)) / EDGE) * 150}px,172px)`;
+}
+
+$("views").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  show = button.dataset.v;
+  for (const b of $("views").children) b.setAttribute("aria-pressed", b === button);
+  draw();
+});
+
+for (let i = 1; i <= 5; i++) {
+  const button = document.createElement("button");
+  button.setAttribute("aria-label", `Sample road ${i}`);
+  button.append(Object.assign(new Image(), { src: `samples/road-${i}.jpg`, alt: "" }));
+  button.onclick = () => use(`samples/road-${i}.jpg`, button);
+  $("pick").append(button);
+}
+const label = Object.assign(document.createElement("label"), { className: "file", textContent: "Use your photo" });
+const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", id: "own" });
+input.onchange = () => { if (input.files[0]) use(input.files[0], null); input.value = ""; };
+label.append(input);
+$("pick").append(label);
+$("pick").firstElementChild.click();
+</script>
+</body>
+</html>

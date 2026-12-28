@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest
+# scripts/export_web_model.py
+onnx
+onnxruntime
+# src/training/train.py
+mlflow
+tqdm

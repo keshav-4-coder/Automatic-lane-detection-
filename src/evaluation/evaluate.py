@@ -48,7 +48,9 @@ def evaluate_on_test_set(model, entries, test_clips_dir, device, image_size=(256
         if count % 200 == 0:
             print(f"Processed {count} test images...")
 
-    print(f"\n=== Final Test Set Results ===")
+    if count == 0:
+        raise SystemExit("None of the test photos were found. Check the clips folder.")
+    print("\n=== Final Test Set Results ===")
     print(f"Total images evaluated: {count}")
     print(f"Mean IoU: {total_iou/count:.4f}")
     print(f"Mean Dice: {total_dice/count:.4f}")
@@ -56,18 +58,26 @@ def evaluate_on_test_set(model, entries, test_clips_dir, device, image_size=(256
     return total_iou / count, total_dice / count
 
 
-if __name__ == "__main__":
-   
+def main():
+    import argparse
     import sys
-    sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
-    from src.evaluation.generate_gt_masks import generate_all_masks
+    from pathlib import Path
 
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    root = Path(__file__).resolve().parent.parent.parent
+    sys.path.insert(0, str(root / "src"))
+    from evaluation.generate_gt_masks import generate_all_masks
+    from inference.predict import load_model
 
-    test_json_path = '/content/data/TUSimple/test_label.json'
-    gt_mask_dir = '/content/data/TUSimple/test_set/gt_masks'
-    test_clips_dir = '/content/data/TUSimple/test_set'
+    parser = argparse.ArgumentParser(description="Score the model on the TuSimple test split.")
+    parser.add_argument("labels", help="test_label.json")
+    parser.add_argument("clips", help="folder that the raw_file paths in the labels start from")
+    parser.add_argument("--masks", default=str(root / "outputs" / "gt_masks"), help="where to write the true masks")
+    args = parser.parse_args()
 
-    entries = generate_all_masks(test_json_path, gt_mask_dir)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = load_model(str(root / "models" / "best_model_v2_safe.pth"), device=device)
+    evaluate_on_test_set(model, generate_all_masks(args.labels, args.masks), args.clips, device)
 
-   
+
+if __name__ == "__main__":
+    main()

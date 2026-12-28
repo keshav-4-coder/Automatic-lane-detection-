@@ -1,91 +1,101 @@
-import numpy as np
+"""Turn the network's mask into lane lines, and measure where the car is in its lane.
+
+docs/lane.js does the same in the browser demo. Change both together.
+"""
+from dataclasses import dataclass
+
 import cv2
-from scipy import ndimage
+import numpy as np
+
+MIN_ROWS = 30    # a line must be followed for this many rows, or it is noise
+MAX_JUMP = 5     # how far from its expected place a line may be in the next row
+MAX_GAP = 12     # rows a line may be missing before it counts as finished
 
 
-def extract_lane_points(mask, min_pixels=50):
+@dataclass
+class Lane:
+    """One line as x = f(y), known between the rows y0 (far) and y1 (near)."""
+    coeffs: np.ndarray
+    y0: int
+    y1: int
+
+    def x(self, y):
+        """Below the last row where the line was seen, it carries on straight."""
+        y = np.asarray(y, dtype=float)
+        seen = np.minimum(y, self.y1)
+        return np.polyval(self.coeffs, seen) + np.polyval(np.polyder(self.coeffs), self.y1) * (y - seen)
+
+
+def _runs(row):
+    """Middles of the unbroken stretches of lane pixels in one row."""
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], row, [0]))))
+    return (edges[::2] + edges[1::2] - 1) / 2
+
+
+def find_lanes(mask):
+    """Follow each line upwards, row by row.
+
+    Lines meet near the horizon. Grouping touching pixels would join them into one shape
+    and bend the fitted curve, so two lines that reach the same pixels both stop there.
     """
-    Separates the binary mask into distinct lane blobs and returns
-    (x, y) pixel coordinates for each lane.
-    """
-    labeled_mask, num_features = ndimage.label(mask)
+    rows = (np.asarray(mask) > 0).astype(np.int8)
+    active, finished = [], []
+    for y in range(rows.shape[0] - 1, -1, -1):
+        claims = {}
+        runs = _runs(rows[y])
+        for track in active:
+            if len(runs) == 0:
+                break
+            last_y, last_x = track[-1]
+            back = track[max(len(track) - 15, 0)]
+            slope = (last_x - back[1]) / (last_y - back[0]) if last_y != back[0] else 0.0
+            expected = last_x + slope * (y - last_y)
+            nearest = int(np.argmin(np.abs(runs - expected)))
+            if abs(runs[nearest] - expected) <= MAX_JUMP:
+                claims.setdefault(nearest, []).append(track)
+        ended = [t for tracks in claims.values() if len(tracks) > 1 for t in tracks]
+        for run, tracks in claims.items():
+            if len(tracks) == 1:
+                tracks[0].append((y, float(runs[run])))
+        ended += [t for t in active if t[-1][0] - y > MAX_GAP]
+        finished += [t for t in active if any(t is e for e in ended)]
+        active = [t for t in active if not any(t is e for e in ended)]
+        active += [[(y, float(x))] for run, x in enumerate(runs) if run not in claims]
+
     lanes = []
-
-    for label_id in range(1, num_features + 1):
-        ys, xs = np.where(labeled_mask == label_id)
-        if len(xs) >= min_pixels:
-            lanes.append((xs, ys))
-
-    return lanes
+    for track in finished + active:
+        if len(track) >= MIN_ROWS:
+            ys, xs = np.array(track).T
+            lanes.append(Lane(np.polyfit(ys, xs, 2), int(ys.min()), int(ys.max())))
+    return sorted(lanes, key=lambda lane: float(lane.x(rows.shape[0] - 1)))
 
 
-def fit_polynomial(xs, ys, degree=2):
-    """
-    Fits x = f(y) since lanes are more vertical than horizontal in image space.
-    Returns polynomial coefficients.
-    """
-    coeffs = np.polyfit(ys, xs, degree)
-    return coeffs
+def own_lane(lanes, width, height):
+    """The lines just left and just right of the camera, or None where there is none."""
+    centre, bottom = width / 2, height - 1
+    left = [lane for lane in lanes if lane.x(bottom) < centre]
+    right = [lane for lane in lanes if lane.x(bottom) >= centre]
+    return (left[-1] if left else None), (right[0] if right else None)
 
 
-def draw_lane_curves(image, mask, degree=2, min_y_span=30):
-    """
-    Fits curves to each lane in the mask and draws them on the image.
-    Skips lanes with too little vertical span (likely noise) and
-    limits curve drawing to the actual detected y-range (avoids
-    wild extrapolation near the horizon).
-    """
-    image = np.array(image).copy()
-    lanes = extract_lane_points(mask)
-    fitted_curves = []
+def compute_lane_offset(lanes, width, height):
+    """Pixels between the camera and the middle of its lane. Above 0 means right of the middle."""
+    left, right = own_lane(lanes, width, height)
+    if left is None or right is None:
+        return None
+    return width / 2 - float(left.x(height - 1) + right.x(height - 1)) / 2
 
-    for xs, ys in lanes:
-        if len(ys) < 10:
-            continue
 
-        y_min, y_max = ys.min(), ys.max()
-        if (y_max - y_min) < min_y_span:
-            continue  
-
-        coeffs = fit_polynomial(xs, ys, degree)
-        fitted_curves.append(coeffs)
-
-        
-        y_range = np.linspace(y_min, y_max, int(y_max - y_min))
-        x_fit = np.polyval(coeffs, y_range)
-
-        points = np.array([[int(x), int(y)] for x, y in zip(x_fit, y_range)
-                            if 0 <= x < image.shape[1]], dtype=np.int32)
+def draw_lanes(image, lanes, mask_size, colour=(255, 0, 0)):
+    """Draw lines found in a mask of mask_size (width, height) on an image of any size."""
+    image = np.array(image)
+    height, width = image.shape[:2]
+    scale = np.array([width / mask_size[0], height / mask_size[1]])
+    for lane in lanes:
+        ys = np.arange(lane.y0, lane.y1 + 1)
+        points = np.column_stack([lane.x(ys), ys])
+        points = points[(points[:, 0] >= 0) & (points[:, 0] < mask_size[0])]
         if len(points) > 1:
-            cv2.polylines(image, [points], isClosed=False, color=(255, 0, 0), thickness=4)
-
-    return image, fitted_curves
-
-
-def compute_lane_offset(fitted_curves, image_width, image_height):
-    """
-    Estimates vehicle offset from lane center, in pixels.
-    Assumes the two innermost curves (closest to image center) are the current lane boundaries.
-    """
-    if len(fitted_curves) < 2:
-        return None
-
-    bottom_y = image_height - 1
-    x_positions = [np.polyval(c, bottom_y) for c in fitted_curves]
-    x_positions.sort()
-
-    # Find the two lane lines straddling the image center (assume current lane)
-    image_center = image_width / 2
-    left_candidates = [x for x in x_positions if x < image_center]
-    right_candidates = [x for x in x_positions if x >= image_center]
-
-    if not left_candidates or not right_candidates:
-        return None
-
-    left_lane_x = max(left_candidates)
-    right_lane_x = min(right_candidates)
-
-    lane_center = (left_lane_x + right_lane_x) / 2
-    offset_pixels = image_center - lane_center
-
-    return offset_pixels
+            line = np.round((points + 0.5) * scale).astype(np.int32)
+            cv2.polylines(image, [line], False, colour, max(2, round(width / 110)), cv2.LINE_AA)
+    return image
