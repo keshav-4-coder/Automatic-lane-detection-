@@ -78,8 +78,8 @@ tests/              tests, run on GitHub for every push
 
 ## Credit
 
-The network, its training and evaluation, and the first version of the inference scripts are by [Jibachh Yadav](https://github.com/jibachyadav), from [autonomous-lane-detection](https://github.com/jibachyadav/autonomous-lane-detection).
+[Keshav Thapa](https://github.com/keshav-4-coder) built the dashboard, video export, OpenCV fallback, safe model loading, row-by-row tracing, tests and the browser demo.
 
-[Keshav Thapa](https://github.com/keshav-4-coder) added the dashboard, video export, OpenCV fallback, safe model loading, row-by-row tracing, tests and the browser demo.
+The trained network and the first inference scripts come from [autonomous-lane-detection](https://github.com/jibachyadav/autonomous-lane-detection) by Jibachh Yadav.
 
 Training data: [TuSimple](https://github.com/TuSimple/tusimple-benchmark). Browser font: Overpass, under the SIL Open Font License.
