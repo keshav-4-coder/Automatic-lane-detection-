@@ -1,39 +1,47 @@
 // Runs the model away from the page, so buttons keep working while it thinks.
+import * as ort from "./vendor/ort.mjs";
 import { toModelInput } from "./lane.js";
 
-const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const WIDTH = 256, HEIGHT = 512;
-let session;
+const SIZES = { "model/lane.onnx": 6_819_194, "vendor/ort.wasm.gz": 3_799_585 };
+const got = {};
 
 async function download(url) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`The model file did not download (${response.status}).`);
-  const total = Number(response.headers.get("content-length")) || 6_819_194;
+  if (!response.ok) throw new Error(`Part of the demo did not download (${response.status}).`);
   const parts = [];
-  let done = 0;
+  got[url] = 0;
   for (const reader = response.body.getReader(); ;) {
-    const { value, done: finished } = await reader.read();
-    if (finished) break;
+    const { value, done } = await reader.read();
+    if (done) break;
     parts.push(value);
-    done += value.length;
-    postMessage({ type: "progress", share: Math.min(done / total, 1) });
+    got[url] += value.length;
+    const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+    postMessage({ type: "progress", share: Math.min(sum(got) / sum(SIZES), 1) });
   }
-  return new Uint8Array(await new Blob(parts).arrayBuffer());
+  return new Blob(parts);
+}
+
+/** Some servers unpack .gz files on the way, so look at the first bytes before unpacking. */
+async function unpack(blob) {
+  const [a, b] = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const packed = a === 0x1f && b === 0x8b;
+  return new Response(packed ? blob.stream().pipeThrough(new DecompressionStream("gzip")) : blob).arrayBuffer();
 }
 
 const ready = (async () => {
-  const [ort, model] = await Promise.all([import(ORT + "ort.wasm.min.mjs"), download("model/lane.onnx")]);
-  ort.env.wasm.wasmPaths = ORT;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 4) : 1;
-  session = await ort.InferenceSession.create(model);
+  const [model, runtime] = await Promise.all(Object.keys(SIZES).map(download));
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmBinary = await unpack(runtime);
+  const session = await ort.InferenceSession.create(new Uint8Array(await model.arrayBuffer()));
   postMessage({ type: "ready" });
-  return ort;
+  return session;
 })();
 ready.catch((error) => postMessage({ type: "failed", message: error.message }));
 
 onmessage = async ({ data }) => {
   try {
-    const ort = await ready;
+    const session = await ready;
     const started = performance.now();
     const input = toModelInput(data.pixels, data.width, data.height, WIDTH, HEIGHT);
     const { logits } = await session.run({ image: new ort.Tensor("float32", input, [1, 3, HEIGHT, WIDTH]) });
