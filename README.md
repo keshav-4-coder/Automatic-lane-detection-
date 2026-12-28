@@ -47,8 +47,8 @@ The live demo is the `docs/` folder. To try it locally: `python -m http.server -
 
 | Stage | IoU | Notes |
 |---|---|---|
-| Baseline, 20 epochs | 0.665 (validation) | No augmentation, learning rate 0.001 |
-| Continued, 15 more epochs | 0.757 (validation) | Flips and brightness changes, learning rate 0.0003 |
+| Baseline, 20 epochs | 0.670 (best validation) | No augmentation, learning rate 0.001 |
+| Continued, 15 more epochs | 0.763 (best validation) | Flips and brightness changes, learning rate 0.0003 |
 | TuSimple test split | 0.519 (test) | True masks redrawn from lane coordinates as 10 px lines |
 
 The test score cannot be compared directly with the validation scores, because the masks were drawn differently. These scores measure the network's mask. The tracing step has no score of its own; it was checked by eye on the sample photos and by tests on drawn roads.
